@@ -567,9 +567,9 @@ async function viewGroceries(provArg) {
     const yearAgo = mine.series.find((p) => p.p === shiftPeriod(latest, -12));
     const pre = mine.series.find((p) => p.p === `2019-${latest.slice(5)}`);
     const missing = groceries.basket.length - mine.items;
-    total.replaceChildren(h("strong", {}, `${fmt.money(mine.latest.y)} in ${fmt.monthLong(latest)}`), " ",
+    total.replaceChildren(...[h("strong", {}, `${fmt.money(mine.latest.y)} in ${fmt.monthLong(latest)}`), " ",
       [yearAgo ? `${fmt.signedPct(pctChange(yearAgo.y, mine.latest.y))} from a year earlier` : null, pre ? `${fmt.signedPct(pctChange(pre.y, mine.latest.y))} since ${fmt.month(pre.p)}` : null].filter(Boolean).join(", ") + ".",
-      missing ? h("span", { class: "basket-missing" }, ` Only ${mine.items} of the ${groceries.basket.length} items are priced here, so this basket is smaller than the others.`) : null);
+      missing ? h("span", { class: "basket-missing" }, ` Only ${mine.items} of the ${groceries.basket.length} items are priced here, so this basket is smaller than the others.`) : null].filter(Boolean));
     const series = [{ name: place.label, color: SERIES[0], points: mine.series }];
     if (ref) series.push({ name: "Canada", color: SERIES[1], points: ref.series });
     lineChart(chartHolder, series, { yFormat: fmt.money, tickFormat: fmt.compactMoney, label: "Monthly basket cost", area: !ref });
