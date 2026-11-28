@@ -1,0 +1,69 @@
+name: Refresh data and publish
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 13 * * 1" # Mondays, after Statistics Canada's usual 8:30 ET releases
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: site
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Download Statistics Canada tables
+        if: github.event_name != 'push'
+        run: python scripts/fetch_data.py
+
+      - name: Test the code and the data
+        run: python -m unittest discover -s tests -v
+
+      - name: Commit new numbers
+        if: github.event_name != 'push'
+        run: |
+          if git diff --quiet -- data/cities.json data/cpi.json data/gas.json data/groceries.json; then
+            echo "No new numbers from Statistics Canada."
+            git checkout -- data/meta.json
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data
+          git commit -m "Refresh Statistics Canada data"
+          git push
+
+      - name: Collect the site files
+        run: |
+          mkdir _site
+          cp -r index.html assets data _site/
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
