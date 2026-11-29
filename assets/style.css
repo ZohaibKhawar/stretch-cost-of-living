@@ -253,6 +253,7 @@ tbody th { font-weight: 500; }
 .rank-table th, .rank-table td { vertical-align: middle; }
 .narrow-only { display: none; }
 .flag { color: var(--muted); }
+.rank-table td.short { font-weight: 650; }
 .share-cell { display: inline-flex; align-items: center; gap: 8px; }
 .share-bar { display: inline-block; width: 48px; height: 6px; border-radius: 3px; background: var(--hair); position: relative; }
 .share-bar::after { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: var(--w); border-radius: 3px; background: var(--dot-over); }
@@ -285,6 +286,28 @@ tbody th { font-weight: 500; }
 .smalls { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 8px 32px; }
 .smalls .chart-section { margin-top: 40px; }
 .teaser { margin-top: 48px; padding-top: 20px; border-top: 1px solid var(--hair); max-width: var(--measure); }
+
+/* a month on your pay: one stacked bar, a key with the amounts */
+.budget { max-width: 920px; }
+.budget-bar { position: relative; display: flex; gap: 2px; height: 28px; margin: 18px 0 14px; }
+.budget-bar.over { margin-top: 34px; }
+.seg { height: 100%; min-width: 3px; }
+.seg:first-child { border-radius: 6px 0 0 6px; }
+.seg:last-child { border-radius: 0 6px 6px 0; }
+.seg-tax { background: var(--muted); }
+.seg-contrib { background: var(--dot-over); }
+.seg-rent { background: var(--s2); }
+.seg-food { background: var(--s4); }
+.seg-left { background: var(--s1); }
+.budget-pay { position: absolute; top: -8px; bottom: -8px; width: 2px; margin-left: -1px; background: var(--ink); }
+.budget-pay span { position: absolute; bottom: 100%; right: 4px; padding-bottom: 2px; color: var(--ink); font-size: var(--step--1); font-weight: 600; white-space: nowrap; }
+.budget-key { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(165px, 1fr)); gap: 10px 24px; }
+.budget-key li { display: grid; grid-template-columns: 12px 1fr; column-gap: 8px; align-content: start; }
+.budget-key .sw { width: 12px; height: 12px; border-radius: 3px; margin-top: 3px; }
+.k-label { color: var(--ink-2); font-size: var(--step--1); line-height: 1.35; }
+.k-value { grid-column: 2; font-size: var(--step-0); font-weight: 650; font-variant-numeric: tabular-nums; }
+.k-sub { grid-column: 2; color: var(--muted); font-size: var(--step--1); }
+.budget-fine { color: var(--muted); font-size: var(--step--1); max-width: var(--measure); margin-top: 14px; }
 .next { margin-top: 32px; }
 
 /* ---------------------------------------------------------------- compare */
@@ -386,11 +409,15 @@ tbody th { font-weight: 500; }
   .rank-table .wide, .basket-table .wide { display: none; }
   .basket-table th, .basket-table td { padding: 8px 6px; }
   .narrow-only { display: inline; }
+  .wide-only { display: none; }
+  .budget-key { grid-template-columns: 1fr 1fr; gap: 10px 16px; }
 }
 
 @media (forced-colors: active) {
   .dot.fits { fill: Highlight; }
   .dot.over { fill: GrayText; }
   .bar, .share-bar::after { background: Highlight; }
+  .seg, .budget-key .sw { border: 1px solid CanvasText; }
+  .seg-left { forced-color-adjust: none; background: Highlight; }
   .line { stroke: CanvasText !important; }
 }

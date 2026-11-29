@@ -4,6 +4,7 @@
 
 import { fmt, h, points, lastPoint, valueAt, pctChange, shiftPeriod, storage } from "./util.js";
 import { lineChart, barList, dotStrip, tableView } from "./charts.js";
+import { takeHome } from "./tax.js";
 
 const PROVINCE_NAMES = {
   NL: "Newfoundland and Labrador", PE: "Prince Edward Island", NS: "Nova Scotia", NB: "New Brunswick",
@@ -80,6 +81,18 @@ const wageNow = (c, age = "all") => lastPoint(c.wages[age]);
 const share = (monthlyRent, pay) => (monthlyRent == null || !pay ? null : ((monthlyRent * 12) / pay) * 100);
 const needed = (monthlyRent) => (monthlyRent == null ? null : Math.round((monthlyRent * 12) / 0.3 / 10) * 10);
 const placeName = (c) => `${c.name}, ${c.prov}`;
+const netMonthly = (prov, pay = annualPay()) => takeHome(pay, prov, data.tax).net / 12;
+const about10 = (v) => fmt.money(Math.round(v / 10) * 10);
+
+/** Where a yearly pay sits among a city's workers, from the 25th, 50th and 75th percentiles. */
+function payPosition(c, pay) {
+  const p25 = lastPoint(c.wageP25)?.y, p50 = wageNow(c)?.y, p75 = lastPoint(c.wageP75)?.y;
+  if (!p25 || !p50 || !p75) return null;
+  if (pay < p25) return "That's in the bottom quarter of pay here";
+  if (pay < p50) return "That's under the median here, but above the bottom quarter";
+  if (pay < p75) return "That's above the median here, but below the top quarter";
+  return "That's in the top quarter of pay here";
+}
 
 function medianShare(c, unit = state.unit) {
   const w = wageNow(c);
@@ -221,7 +234,7 @@ function viewHome() {
       .map((c) => {
         const r = rentNow(c);
         if (!r) return null;
-        return { c, rent: r.y, rentYear: r.p, share: share(r.y, pay), wage: wageNow(c)?.y, median: medianShare(c), vacancy: lastPoint(c.vacancy)?.y };
+        return { c, rent: r.y, rentYear: r.p, share: share(r.y, pay), left: netMonthly(c.prov, pay) - r.y, wage: wageNow(c)?.y, median: medianShare(c), vacancy: lastPoint(c.vacancy)?.y };
       })
       .filter(Boolean);
   }
@@ -231,10 +244,12 @@ function viewHome() {
     const pay = annualPay();
     const fits = list.filter((r) => r.share <= 30);
     const u = UNITS[state.unit];
+    const nets = [...new Set(list.map((r) => r.c.prov))].map((p) => netMonthly(p, pay));
+    const netLo = Math.min(...nets), netHi = Math.max(...nets);
     verdict.replaceChildren(
       h("strong", {}, fits.length === 0 ? `${u.article} doesn't fit under 30% of your pay in any of the ${list.length} cities.` : fits.length === list.length ? `${u.article} fits under 30% of your pay in all ${list.length} cities.` : `${u.article} fits under 30% of your pay in ${fits.length} of ${list.length} cities.`),
       " ",
-      h("span", {}, `That's rent of ${fmt.money(pay * 0.3 / 12)} a month or less on ${fmt.money(pay)} a year.`),
+      h("span", {}, `That's rent of ${fmt.money(pay * 0.3 / 12)} a month or less on ${fmt.money(pay)} a year. After tax you'd take home about ${about10(netLo) === about10(netHi) ? about10(netLo) : `${about10(netLo)} to ${about10(netHi)}`} a month, depending on the province.`),
     );
     const sorted = [...list].sort((a, b) => a.share - b.share);
     const maxShare = sorted[sorted.length - 1].share;
@@ -273,6 +288,7 @@ function viewHome() {
       ["name", "City"],
       ["rent", `${u.short} rent, ${latestRentYear()}`],
       ["share", "Share of your pay"],
+      ["left", "Left a month after tax and rent", "wide"],
       ["wage", `Median pay, ${wy}`, "wide"],
       ["median", `Median worker's share, ${wy}`, "wide"],
       ["vacancy", "Vacancy rate", "wide"],
@@ -290,12 +306,13 @@ function viewHome() {
         h("th", { scope: "row" }, h("a", { href: `#/city/${r.c.id}` }, r.c.name), h("span", { class: "prov" }, r.c.prov)),
         h("td", { class: "num" }, fmt.money(r.rent), r.rentYear < latestRentYear() ? h("span", { class: "flag", title: `Latest survey for this city is ${r.rentYear}` }, ` (${r.rentYear})`) : null),
         h("td", { class: "num" }, h("span", { class: "share-cell" }, h("span", { class: "share-bar", style: `--w:${Math.min(100, r.share)}%`, "aria-hidden": "true" }), fmt.pct(r.share, 0))),
+        h("td", { class: `num wide${r.left < 0 ? " short" : ""}` }, fmt.money(r.left)),
         h("td", { class: "num wide" }, fmt.money(r.wage)),
         h("td", { class: "num wide" }, fmt.pct(r.median, 0)),
         h("td", { class: "num wide" }, r.vacancy == null ? "–" : fmt.pct(r.vacancy))))));
     tableHolder.replaceChildren(
       shown.length ? h("div", { class: "table-scroll" }, table) : h("p", { class: "empty" }, `No city matches "${state.filter}". Try a province name, like Ontario.`),
-      h("p", { class: "table-note" }, h("span", { class: "narrow-only" }, "Open a city for its pay, vacancy and prices. "), `Median pay is what the middle tax filer with a job earned in ${wy}, part-time and part-year work included. The median worker's share uses ${wy} rents so both numbers are from the same year. Vacancy rates are only published for the larger metro areas.`),
+      h("p", { class: "table-note" }, h("span", { class: "narrow-only" }, "Open a city for what's left after tax, its pay, vacancy and prices. "), h("span", { class: "wide-only" }, `Left a month is your pay after income tax and ${data.tax.year} payroll deductions in the city's province, minus the average rent. `), `Median pay is what the middle tax filer with a job earned in ${wy}, part-time and part-year work included. The median worker's share uses ${wy} rents so both numbers are from the same year. Vacancy rates are only published for the larger metro areas.`),
     );
   }
 
@@ -318,6 +335,9 @@ async function viewCity(id) {
   const pay = annualPay();
   const vac = lastPoint(c.vacancy), jobs = lastPoint(c.unemployment);
   const prov = PROVINCE_NAMES[c.prov];
+  const p25 = lastPoint(c.wageP25), p75 = lastPoint(c.wageP75);
+  const gp = groceries.places[c.groceries] || groceries.places.CA;
+  const basketNow = basketCost(groceries, gp);
 
   const page = h("article", { class: "page city" });
   page.append(
@@ -340,10 +360,14 @@ async function viewCity(id) {
         h("dl", { class: "stat-list" },
           stat("Pay needed to keep rent at 30%", `${fmt.money(needed(r.y))} a year`),
           stat(`Rent on your ${fmt.money(pay)} a year`, `${fmt.pct(s0, 0)} of pay`),
-          w ? stat(`Median pay, ${w.p}`, fmt.money(w.y), wYoung ? `${fmt.money(wYoung.y)} for ages 25 to 34` : null) : null,
+          w ? stat(`Median pay, ${w.p}`, fmt.money(w.y), [
+            wYoung ? `${fmt.money(wYoung.y)} for ages 25 to 34` : null,
+            p25 && p75 && p25.p === w.p && p75.p === w.p ? `Middle half earn ${fmt.money(p25.y)} to ${fmt.money(p75.y)}` : null,
+          ]) : null,
           ms != null ? stat(`Median worker's rent share, ${w.p}`, fmt.pct(ms, 0)) : null,
           vac ? stat(`Vacancy rate, ${vac.p}`, fmt.pct(vac.y), vac.y < 3 ? "Below 3% is a tight market" : null) : null,
           jobs ? stat(`Unemployment, ${fmt.month(jobs.p)}`, fmt.pct(jobs.y), "3-month average") : null)),
+      budgetSection(c, r.y, basketNow.latest?.y ?? null, gp),
     );
   }
 
@@ -415,8 +439,6 @@ async function viewCity(id) {
   if (smalls.childElementCount) page.append(smalls);
 
   // groceries teaser
-  const gp = groceries.places[c.groceries] || groceries.places.CA;
-  const basketNow = basketCost(groceries, gp);
   if (basketNow.latest) {
     const yearAgo = basketNow.series.find((p) => p.p === shiftPeriod(basketNow.latest.p, -12));
     page.append(h("section", { class: "teaser" },
@@ -430,8 +452,62 @@ async function viewCity(id) {
   focusTop(c.name);
 }
 
-function stat(label, value, note) {
-  return h("div", { class: "stat" }, h("dt", {}, label), h("dd", {}, h("span", { class: "stat-value" }, value), note ? h("span", { class: "stat-note" }, note) : null));
+function stat(label, value, notes) {
+  const list = [notes].flat().filter(Boolean);
+  return h("div", { class: "stat" }, h("dt", {}, label), h("dd", {}, h("span", { class: "stat-value" }, value), list.map((n) => h("span", { class: "stat-note" }, n))));
+}
+
+/** A month on your pay in this city: tax and deductions, rent, groceries, what's left. */
+function budgetSection(c, rent, food, gp) {
+  const pay = annualPay();
+  const t = takeHome(pay, c.prov, data.tax);
+  const mo = (v) => v / 12;
+  const quebec = c.prov === "QC";
+  const parts = [
+    { cls: "seg-tax", label: "Income tax", value: mo(t.incomeTax), sub: `${fmt.money(mo(t.federal))} federal, ${fmt.money(mo(t.provincial))} ${quebec ? "Quebec" : "provincial"}` },
+    { cls: "seg-contrib", label: quebec ? "QPP, EI and parental insurance" : "CPP and EI", value: mo(t.contributions) },
+    { cls: "seg-rent", label: `Rent, average ${UNITS[state.unit].label}`, value: rent },
+    food != null ? { cls: "seg-food", label: "Groceries for one", value: food, sub: `Our basket, ${gp.label === "Canada" ? "Canadian" : gp.label} prices` } : null,
+  ].filter(Boolean);
+  const spent = parts.reduce((sum, p) => sum + p.value, 0);
+  const gross = mo(pay);
+  const left = gross - spent;
+  if (left > 0) parts.push({ cls: "seg-left", label: "Left for everything else", value: left });
+  const total = Math.max(gross, spent);
+  const what = food != null ? "tax, rent and groceries" : "tax and rent";
+  const title = left >= 0
+    ? `About ${about10(left)} a month is left after ${what}`
+    : `${food != null ? "Rent and groceries" : "Rent"} would cost ${about10(-left)} a month more than you take home`;
+  const position = payPosition(c, pay);
+
+  const bar = h("div", { class: `budget-bar${left < 0 ? " over" : ""}`, role: "img", "aria-label": `${parts.map((p) => `${p.label} ${fmt.money(p.value)}`).join(", ")}, out of ${fmt.money(gross)} pay before tax a month.` },
+    parts.map((p) => h("span", { class: `seg ${p.cls}`, style: `flex:${p.value / total} 1 0` })),
+    left < 0 ? h("span", { class: "budget-pay", style: `left:${(gross / total) * 100}%` }, h("span", {}, "Your pay")) : null);
+
+  return h("section", { class: "chart-section budget" },
+    h("h2", {}, title),
+    h("p", { class: "chart-note" },
+      `On ${fmt.money(pay)} a year you'd take home about ${fmt.money(mo(t.net))} a month in ${PROVINCE_NAMES[c.prov]}. `,
+      position ? `${position}. ` : "",
+      left >= 0 ? "What's left pays for everything else: utilities if they aren't in the rent, phone, getting around, savings." : ""),
+    bar,
+    h("ul", { class: "budget-key" },
+      parts.map((p) => h("li", {}, h("span", { class: `sw ${p.cls}`, "aria-hidden": "true" }), h("span", { class: "k-label" }, p.label), h("span", { class: "k-value" }, fmt.money(p.value)), p.sub ? h("span", { class: "k-sub" }, p.sub) : null))),
+    tableView(`A month on ${fmt.money(pay)} a year in ${c.name}`, ["", "A month"], [
+      ["Pay before tax", fmt.money(gross)],
+      ["Federal income tax", `−${fmt.money(mo(t.federal))}`],
+      [`${quebec ? "Quebec" : "Provincial"} income tax`, `−${fmt.money(mo(t.provincial))}`],
+      [quebec ? "QPP" : "CPP", `−${fmt.money(mo(t.pension))}`],
+      ["Employment Insurance", `−${fmt.money(mo(t.ei))}`],
+      quebec ? ["Quebec Parental Insurance Plan", `−${fmt.money(mo(t.qpip))}`] : null,
+      ["Take-home pay", fmt.money(mo(t.net))],
+      ["Rent", `−${fmt.money(rent)}`],
+      food != null ? ["Groceries", `−${fmt.money(food)}`] : null,
+      ["Left", fmt.money(left)],
+    ].filter(Boolean)),
+    h("p", { class: "budget-fine" },
+      `Estimated with ${data.tax.year} tax rules for one person whose only income is this job and who claims the basic personal amount. Refunds, benefits like the GST/HST credit and other credits aren't counted. `,
+      h("a", { href: "#/about" }, "How it's worked out")));
 }
 
 function chartSection(title, note, draw, extra, tag = "h2") {
@@ -489,6 +565,8 @@ async function viewCompare(list) {
       [`${UNITS[state.unit].short} rent, ${latestRentYear()}`, (c) => fmt.money(rentNow(c)?.y)],
       ["Pay needed to keep rent at 30%", (c) => fmt.money(needed(rentNow(c)?.y))],
       [`Share of your ${fmt.money(annualPay())}`, (c) => fmt.pct(share(rentNow(c)?.y, annualPay()), 0)],
+      [`Take-home pay a month, ${data.tax.year} tax rules`, (c) => fmt.money(netMonthly(c.prov))],
+      ["Left a month after tax and rent", (c) => (rentNow(c) ? fmt.money(netMonthly(c.prov) - rentNow(c).y) : "–")],
       [`Median pay, ${latestWageYear()}`, (c) => fmt.money(wageNow(c)?.y)],
       ["Median pay, ages 25 to 34", (c) => fmt.money(wageNow(c, "25-34")?.y)],
       [`Median worker's rent share, ${latestWageYear()}`, (c) => fmt.pct(medianShare(c), 0)],
@@ -621,9 +699,14 @@ async function viewAbout() {
       source("gas", "gas prices at the pump"),
       source("groceries", "average shelf prices for food and household items"),
       source("population", "population estimates")),
+    h("p", {}, "Take-home pay uses published tax rules rather than Statistics Canada data:"),
+    h("ul", {},
+      Object.values(data.tax.sources).map((t) => h("li", {}, h("a", { href: t.url, rel: "noopener" }, t.title), "."))),
     h("h2", {}, "How the numbers are worked out"),
     h("ul", {},
       h("li", {}, "Share of pay is a year of rent divided by yearly pay before tax. The 30% line is the measure the Canada Mortgage and Housing Corporation uses for affordable housing."),
+      h("li", {}, `Take-home pay is your pay minus federal and provincial income tax, CPP (QPP in Quebec), Employment Insurance and, in Quebec, parental insurance, worked out with ${data.tax.year} rules the way the Canada Revenue Agency's payroll formulas do for the whole year. Quebec income tax follows Quebec's own brackets, basic personal amount and deduction for workers. It assumes one person whose only income is this job and who claims only the basic personal amount.`),
+      h("li", {}, "What's left after tax, rent and groceries is take-home pay minus the city's average rent and our grocery basket at the province's prices."),
       h("li", {}, "Pay needed is the yearly pay at which a year of rent is exactly 30% of it, rounded to the nearest $10."),
       h("li", {}, "Hourly pay is turned into yearly pay as hours a week times 52."),
       h("li", {}, "The median worker's share pairs rents and wages from the same year, so it ends at the latest tax year."),
@@ -634,10 +717,11 @@ async function viewAbout() {
       h("li", {}, "Average rent is what all tenants pay, including people who moved in years ago. Asking rents for an empty apartment today are usually higher, often by a lot in big cities."),
       h("li", {}, "Median wages count everyone who earned a wage that year, including part-time, seasonal and student jobs. Full-time pay is higher."),
       h("li", {}, "Tax data arrives about two years late, so pay stops a couple of years before rent does."),
+      h("li", {}, "Take-home pay is an estimate. Real tax depends on other income, RRSP contributions, credits and benefits such as the GST/HST credit, Ontario Trillium Benefit or Quebec's solidarity credit, none of which are counted. Many people get some of that back as a refund or a benefit."),
       h("li", {}, "Statistics Canada prices only all items and shelter for most cities. The detailed breakdown is by province."),
       h("li", {}, "Grocery prices are provincial averages. Yukon and the Northwest Territories use prices from Whitehorse and Yellowknife.")),
     h("h2", {}, "How it stays up to date"),
-    h("p", {}, `A scheduled job downloads every table each week, checks the numbers look sane, and publishes them only if something changed. The numbers last changed on ${meta.updated}.`),
+    h("p", {}, `A scheduled job downloads every table each week, checks the numbers look sane, and publishes them only if something changed. The numbers last changed on ${meta.updated}. Tax rules change once a year and are updated by hand; these are the ${data.tax.year} rules.`),
     h("h2", {}, "Licence"),
     h("p", {}, "Adapted from Statistics Canada data, used under the ", h("a", { href: "https://www.statcan.gc.ca/en/terms-conditions/open-licence", rel: "noopener" }, "Statistics Canada Open Licence"), ". This does not constitute an endorsement by Statistics Canada of this product."),
   );
@@ -667,7 +751,7 @@ function setupTheme() {
 async function start() {
   setupTheme();
   try {
-    [data.cities] = await Promise.all([load("cities")]);
+    [data.cities, data.tax] = await Promise.all([load("cities"), load("tax")]);
   } catch (err) {
     app.replaceChildren(h("section", { class: "page" }, h("h1", {}, "The data didn't load"), h("p", {}, "Check your connection and reload the page.")));
     return;
