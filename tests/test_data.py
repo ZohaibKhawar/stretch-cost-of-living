@@ -58,8 +58,23 @@ class DataFileTests(unittest.TestCase):
         basket = {b["id"] for b in self.groceries["basket"]}
         self.assertEqual(set(self.groceries["places"]["CA"]["series"]), basket)
 
+    def test_asking_rents(self):
+        with_asking = [c for c in self.cities["cities"] if c.get("asking")]
+        self.assertGreaterEqual(len(with_asking), 25)
+        for c in with_asking:
+            with self.subTest(c["id"]):
+                for unit, series in c["asking"].items():
+                    self.assertIn(unit, ("bachelor", "1br", "2br", "3br"))
+                    self.assertRegex(series["start"], r"^\d{4}-Q[1-4]$")
+                    self.assertTrue(400 < last(series) < 8000)
+        tor = next(c for c in self.cities["cities"] if c["id"] == "toronto-on")
+        # a new lease in Toronto costs more than what the average tenant pays
+        self.assertGreater(last(tor["asking"]["1br"]), last(tor["rent"]["1br"]))
+        ott = next(c for c in self.cities["cities"] if c["id"] == "ottawa-gatineau-on")
+        self.assertEqual(ott["askingPart"], "ON")
+
     def test_sources_are_listed(self):
-        self.assertEqual(set(self.meta["sources"]), {"rent", "vacancy", "wages", "cpi", "gas", "groceries", "jobs", "population"})
+        self.assertEqual(set(self.meta["sources"]), {"rent", "vacancy", "wages", "cpi", "gas", "groceries", "jobs", "population", "asking"})
         for s in self.meta["sources"].values():
             self.assertTrue(s["url"].startswith("https://www150.statcan.gc.ca/"))
 

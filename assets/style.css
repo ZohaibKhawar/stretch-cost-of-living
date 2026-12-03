@@ -151,12 +151,12 @@ p { margin: 0 0 1em; }
   font-size: var(--step--1);
 }
 .site-footer p { margin: 0; max-width: var(--measure); }
-.theme { display: inline-flex; border: 1px solid var(--hair); border-radius: 6px; overflow: hidden; }
-.theme button {
+.theme, .switch { display: inline-flex; border: 1px solid var(--hair); border-radius: 6px; overflow: hidden; }
+.theme button, .switch button {
   font: inherit; color: var(--ink-2); background: transparent; border: 0; padding: 4px 10px; cursor: pointer;
 }
-.theme button + button { border-left: 1px solid var(--hair); }
-.theme button[aria-pressed="true"] { background: var(--tint); color: var(--ink); font-weight: 600; }
+.theme button + button, .switch button + button { border-left: 1px solid var(--hair); }
+.theme button[aria-pressed="true"], .switch button[aria-pressed="true"] { background: var(--tint); color: var(--ink); font-weight: 600; }
 
 .page { padding-top: 24px; }
 .loading, .noscript { padding: 48px var(--gutter); color: var(--muted); max-width: 1120px; margin: 0 auto; }
@@ -308,6 +308,8 @@ tbody th { font-weight: 500; }
 .k-value { grid-column: 2; font-size: var(--step-0); font-weight: 650; font-variant-numeric: tabular-nums; }
 .k-sub { grid-column: 2; color: var(--muted); font-size: var(--step--1); }
 .budget-fine { color: var(--muted); font-size: var(--step--1); max-width: var(--measure); margin-top: 14px; }
+.rent-switch { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 10px 0 4px; color: var(--ink-2); font-size: var(--step--1); }
+.switch button { padding: 6px 12px; }
 .next { margin-top: 32px; }
 
 /* ---------------------------------------------------------------- compare */

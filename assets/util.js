@@ -26,7 +26,17 @@ export const fmt = {
     const [y, m] = String(p).split("-").map(Number);
     return `${MONTHS_LONG[m - 1]} ${y}`;
   },
-  period: (p) => (typeof p === "number" ? String(p) : fmt.month(p)),
+  /** "2026-Q2" -> "Apr–Jun 2026" */
+  quarter: (p) => {
+    const [y, q] = String(p).split("-Q").map(Number);
+    return `${MONTHS[(q - 1) * 3]}–${MONTHS[(q - 1) * 3 + 2]} ${y}`;
+  },
+  /** "2026-Q2" -> "April to June 2026" */
+  quarterLong: (p) => {
+    const [y, q] = String(p).split("-Q").map(Number);
+    return `${MONTHS_LONG[(q - 1) * 3]} to ${MONTHS_LONG[(q - 1) * 3 + 2]} ${y}`;
+  },
+  period: (p) => (typeof p === "number" ? String(p) : isQuarter(p) ? fmt.quarter(p) : fmt.month(p)),
   compactMoney: (v) => {
     if (v == null) return "–";
     const a = Math.abs(v);
@@ -37,9 +47,13 @@ export const fmt = {
 };
 
 // ---------------------------------------------------------------- periods
+// A period is a year (2025), a month ("2025-10") or a quarter ("2025-Q4").
+
+const isQuarter = (p) => typeof p === "string" && p.includes("-Q");
 
 export function nextPeriod(p) {
   if (typeof p === "number") return p + 1;
+  if (isQuarter(p)) return shiftPeriod(p, 1);
   let [y, m] = p.split("-").map(Number);
   if (m === 12) { y += 1; m = 1; } else m += 1;
   return `${y}-${String(m).padStart(2, "0")}`;
@@ -47,14 +61,24 @@ export function nextPeriod(p) {
 
 export function shiftPeriod(p, n) {
   if (typeof p === "number") return p + n;
+  if (isQuarter(p)) {
+    const [y, q] = p.split("-Q").map(Number);
+    const idx = y * 4 + (q - 1) + n;
+    return `${Math.floor(idx / 4)}-Q${(idx % 4) + 1}`;
+  }
   let [y, m] = p.split("-").map(Number);
   const idx = y * 12 + (m - 1) + n;
   return `${Math.floor(idx / 12)}-${String((idx % 12) + 1).padStart(2, "0")}`;
 }
 
-/** Numeric x for charts: 2023 or 2023 + (month - 1) / 12. */
+/** Numeric x for charts: 2023, 2023 + (month - 1) / 12 or 2023 + (quarter - 1) / 4,
+ * so October and the October-to-December quarter line up. */
 export function periodX(p) {
   if (typeof p === "number") return p;
+  if (isQuarter(p)) {
+    const [y, q] = p.split("-Q").map(Number);
+    return y + (q - 1) / 4;
+  }
   const [y, m] = p.split("-").map(Number);
   return y + (m - 1) / 12;
 }

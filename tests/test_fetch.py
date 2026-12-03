@@ -36,6 +36,21 @@ class SeriesTests(unittest.TestCase):
     def test_series_end(self):
         self.assertEqual(fd.series_end({"start": 2017, "values": [1, 2, 3]}), 2019)
         self.assertEqual(fd.series_end({"start": "2025-11", "values": [1, 2, 3]}), "2026-01")
+        self.assertEqual(fd.series_end({"start": "2025-Q3", "values": [1, 2, 3]}), "2026-Q1")
+
+    def test_quarterly_series_crosses_the_year_and_fills_gaps(self):
+        pts = [point("2025-07-01", 1500), point("2026-01-01", 1550), point("2026-04-01", 1560)]
+        self.assertEqual(fd.to_series(pts, monthly=False, quarterly=True),
+                         {"start": "2025-Q3", "values": [1500.0, None, 1550.0, 1560.0]})
+
+    def test_quarter_keys(self):
+        self.assertEqual(fd.period_key("2026-01-01", False, quarterly=True), "2026-Q1")
+        self.assertEqual(fd.period_key("2026-10-01", False, quarterly=True), "2026-Q4")
+
+    def test_use_with_caution_is_a_gap_only_when_asked(self):
+        pts = [point("2025-01-01", 1400), point("2025-04-01", 1900, 7), point("2025-07-01", 1450)]
+        self.assertEqual(fd.to_series(pts, monthly=False, quarterly=True)["values"], [1400.0, 1900.0, 1450.0])
+        self.assertEqual(fd.to_series(pts, monthly=False, quarterly=True, caution_as_gap=True)["values"], [1400.0, None, 1450.0])
 
 
 class GeographyTests(unittest.TestCase):

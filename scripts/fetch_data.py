@@ -36,6 +36,7 @@ TABLES = {
     "groceries": 18100245,  # Average retail prices, monthly
     "jobs": 14100459,       # Labour force by CMA, 3-month average, SA
     "population": 17100148, # Population estimates by CMA and CA
+    "asking": 46100092,     # Asking rents in listings, quarterly, CMAs (experimental)
 }
 
 PROVINCES = {
@@ -60,6 +61,13 @@ RENT_UNITS = {
     "1br": "One bedroom units",
     "2br": "Two bedroom units",
     "3br": "Three bedroom units",
+}
+# The listings table's own names for the same four sizes (apartments only).
+ASKING_UNITS = {
+    "bachelor": "Apartment - No bedroom",
+    "1br": "Apartment - 1 bedroom",
+    "2br": "Apartment - 2 bedrooms",
+    "3br": "Apartment - 3 or more bedrooms",
 }
 WAGE_AGES = {
     "all": "Ages 15 years and over",
@@ -219,27 +227,33 @@ def slug(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
 
 
-def period_key(ref_per: str, monthly: bool):
+def period_key(ref_per: str, monthly: bool, quarterly: bool = False):
+    if quarterly:
+        return f"{ref_per[:4]}-Q{(int(ref_per[5:7]) - 1) // 3 + 1}"
     return ref_per[:7] if monthly else int(ref_per[:4])
 
 
-def to_series(points: list, monthly: bool, positive: bool = False) -> dict | None:
+def to_series(points: list, monthly: bool, positive: bool = False, quarterly: bool = False,
+              caution_as_gap: bool = False) -> dict | None:
     """Datapoints -> {"start": first period, "values": [...]} with null gaps.
 
+    Periods are years (2025), months ("2025-10") or quarters ("2025-Q4").
     Values Statistics Canada marks "too unreliable" (F) or "not available"
     come through as null, and so do zeros when `positive` is set (a $0 rent
-    is a gap, not a price). Leading and trailing nulls are trimmed.
+    is a gap, not a price). With `caution_as_gap`, values marked "use with
+    caution" (E) are gaps too. Leading and trailing nulls are trimmed.
     """
+    unusable = (1, 7, 8, 9) if caution_as_gap else (1, 8, 9)
     rows = []
     for p in points:
         value = p.get("value")
-        if p.get("statusCode") in (1, 8, 9) or value is None:
+        if p.get("statusCode") in unusable or value is None:
             value = None
         else:
             value = round(float(value), 2)
             if positive and value <= 0:
                 value = None
-        rows.append((period_key(p["refPer"], monthly), value))
+        rows.append((period_key(p["refPer"], monthly, quarterly), value))
     rows.sort(key=lambda r: r[0])
     while rows and rows[0][1] is None:
         rows.pop(0)
@@ -270,6 +284,9 @@ def series_end(s: dict):
 def _next_period(p):
     if isinstance(p, int):
         return p + 1
+    if "-Q" in p:
+        y, q = int(p[:4]), int(p[-1])
+        return f"{y + 1}-Q1" if q == 4 else f"{y}-Q{q + 1}"
     y, m = map(int, p.split("-"))
     y, m = (y + 1, 1) if m == 12 else (y, m + 1)
     return f"{y:04d}-{m:02d}"
@@ -471,6 +488,56 @@ def build_cities(metas: dict) -> tuple[list[dict], dict]:
     return cities, provinces
 
 
+def build_asking(meta: dict, cities: list[dict]) -> int:
+    """Add asking rents (the average rent in apartment listings, each
+    quarter) to the metro areas that have them, and return how many do.
+
+    CMHC's average rent is what every tenant pays, including people who
+    moved in years ago; asking rent is what a new lease costs now. Values
+    marked "use with caution" are left out, and so is a size whose latest
+    quarter is more than one quarter behind the table.
+    """
+    units = member_ids(meta, 2, ASKING_UNITS)
+    asking = member_ids(meta, 3, {"asking": "Average asking rent"})["asking"]
+    geos = {geo_code(m): m for m in geographies(meta) if geo_code(m)}
+    prov_codes = {abbr: code for abbr, code in PROVINCES.values()}
+
+    coords, parts = {}, {}
+    for c in cities:
+        # A metro area that crosses a border comes in provincial parts here
+        # ("Ottawa - Gatineau (Ontario part)", code 35505); use the part in
+        # the city's own province.
+        m = geos.get(c["code"]) or geos.get(prov_codes[c["prov"]] + c["code"])
+        if not m:
+            continue
+        if " part)" in m["memberNameEn"]:
+            parts[c["id"]] = PROV_BY_CODE.get(geo_code(m)[:2])
+        for key, uid in units.items():
+            coords[coord(m["memberId"], uid, asking)] = (c["id"], key)
+
+    raw = fetch_series(meta["productId"], list(coords), 40)
+    found: dict[str, dict] = {}
+    for c_, (cid, key) in coords.items():
+        s = to_series(raw.get(c_, []), monthly=False, positive=True, quarterly=True, caution_as_gap=True)
+        if s:
+            found.setdefault(cid, {})[key] = s
+
+    ends = [series_end(s) for sizes in found.values() for s in sizes.values()]
+    latest = max(ends) if ends else None
+    current = set()
+    if latest:
+        y, q = int(latest[:4]), int(latest[-1])
+        current = {latest, f"{y - 1}-Q4" if q == 1 else f"{y}-Q{q - 1}"}
+
+    count = 0
+    for c in cities:
+        sizes = {k: s for k, s in found.get(c["id"], {}).items() if series_end(s) in current}
+        c["asking"] = sizes or None
+        c["askingPart"] = parts.get(c["id"]) if sizes else None
+        count += bool(sizes)
+    return count
+
+
 def build_cpi(meta: dict) -> dict:
     groups = member_ids(meta, 2, CPI_GROUPS)
     targets = {}
@@ -565,6 +632,13 @@ def check(cities, provinces, cpi, gas, groceries):
             problems.append(f"Toronto median wage looks wrong: {w}")
         if tor["cpi"] != "535":
             problems.append("Toronto lost its own CPI")
+        ask = (tor.get("asking") or {}).get("1br")
+        a = ask["values"][-1] if ask else None
+        if not (800 < (a or 0) < 7000):
+            problems.append(f"Toronto 1br asking rent looks wrong: {a}")
+    with_asking = sum(1 for c in cities if c.get("asking"))
+    if with_asking < 25:
+        problems.append(f"asking rents for only {with_asking} cities")
     if "CA" not in cpi["places"] or "all" not in cpi["places"]["CA"]["series"]:
         problems.append("no Canada CPI")
     if "CA" not in gas["places"]:
@@ -593,6 +667,8 @@ def main() -> int:
     print("Rents, wages, vacancy, jobs and population by city...")
     cities, provinces = build_cities(metas)
     print(f"  {len(cities)} cities")
+    print("Asking rents in listings...")
+    print(f"  {build_asking(metas['asking'], cities)} cities have them")
     print("Consumer Price Index...")
     cpi = build_cpi(metas["cpi"])
     print("Gas prices...")
